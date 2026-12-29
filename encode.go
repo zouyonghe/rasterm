@@ -62,9 +62,10 @@ func (r KittyEncoder) encode(w io.Writer, img image.Image, k kittyImage, virtual
 	if err != nil {
 		return err
 	}
+	local := isLocalTransfer(r.Transfer)
 	if format != kittyPNG {
 		mode := r.Zlib
-		if mode == ZlibAuto && r.Transfer != KittyTransferDirect {
+		if mode == ZlibAuto && local {
 			mode = ZlibNever
 		}
 		// src holds no png here, so the zlib stream can use it
@@ -73,7 +74,7 @@ func (r KittyEncoder) encode(w io.Writer, img image.Image, k kittyImage, virtual
 		}
 	}
 	var cleanup func()
-	if r.Transfer != KittyTransferDirect {
+	if local {
 		k.transfer, data, cleanup, err = writeKittyPayload(r.Transfer, data)
 		if err != nil {
 			return err

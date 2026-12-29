@@ -395,3 +395,25 @@ func removeTransferPayload(seq []byte, tr KittyTransfer) {
 	}
 	_ = os.Remove(name)
 }
+
+func TestKittyTransferUnknownFallsBackDirect(t *testing.T) {
+	// A solid 256x256 image (192 KiB) exceeds the ZlibAuto probe size and
+	// compresses well. An unknown transfer value must fall back to direct
+	// transfer without silently turning off zlib.
+	img := RGB{Image: flatImage(256, 256), Data: make([]byte, 256*256*3)}
+	var out bytes.Buffer
+	err := KittyEncoder{Transfer: KittyTransfer(99), Zlib: ZlibAuto}.Encode(&out, img)
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+	keys, _ := kittySeqs(out.String())
+	if len(keys) == 0 {
+		t.Fatal("expected at least one kitty sequence")
+	}
+	if got := keys[0]["t"]; got != "" {
+		t.Errorf("expected direct transfer (no t= key), got t=%q", got)
+	}
+	if got := keys[0]["o"]; got != "z" {
+		t.Errorf("expected ZlibAuto to stay active on direct fallback (o=z), got %v", keys[0])
+	}
+}

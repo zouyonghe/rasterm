@@ -163,6 +163,7 @@ type Terminal struct {
 	KittyAnimation bool
 	// KittyTransfer is the transfer medium that [Detect] probed and the
 	// terminal accepted for Kitty graphics. The zero value is
+	// [KittyTransferDirect]. Forced, tmux, and environment detection keep
 	// [KittyTransferDirect].
 	KittyTransfer KittyTransfer
 	// Tmux is true when the program runs in tmux.
@@ -186,7 +187,9 @@ const (
 	KittyTransferFile
 	// KittyTransferSharedMemory writes the payload to a POSIX shared memory
 	// object under /dev/shm on Linux and sends its name (t=s). The terminal
-	// unlinks the object after reading it.
+	// unlinks the object after reading it. If /dev/shm runs out of space, it
+	// falls back to a temporary file (t=t). Other operating systems return
+	// [ErrKittySharedMemoryNotSupported].
 	KittyTransferSharedMemory
 )
 
