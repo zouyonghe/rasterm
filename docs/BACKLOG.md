@@ -12,16 +12,6 @@ come from the sources that each one names.
 
 ## Encoders
 
-### Send a Kitty image through a file or shared memory
-
-Source: the review by Gemini 3.1 Pro on 2026-10-15 (D10).
-
-The Kitty protocol can read the image from a file (`t=f`), a temporary file
-(`t=t`) or shared memory (`t=s`), and not from base64 in the escape
-sequence. The encoder then sends a path, and the terminal reads the bytes
-directly. This works only when the terminal runs on the same host as the
-program, and not over SSH. The encoder must find that out before it uses it.
-
 ### Send an image.NRGBA to Kitty as raw pixels
 
 Source: found while writing D14, on 2026-10-15.

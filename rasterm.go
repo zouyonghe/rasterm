@@ -161,10 +161,49 @@ type Terminal struct {
 	// Kitty animation. False means that it did not report it: kitty before
 	// 0.50.0 and Ghostty play animations and do not report it.
 	KittyAnimation bool
+	// KittyTransfer is the transfer medium that [Detect] probed and the
+	// terminal accepted for Kitty graphics. The zero value is
+	// [KittyTransferDirect]. Forced, tmux, and environment detection keep
+	// [KittyTransferDirect].
+	KittyTransfer KittyTransfer
 	// Tmux is true when the program runs in tmux.
 	Tmux bool
 	// Passthrough is true when the allow-passthrough option of tmux is on.
 	Passthrough bool
+}
+
+// KittyTransfer selects how [KittyEncoder] transfers image payloads to the
+// terminal.
+type KittyTransfer uint8
+
+// Kitty transfer mediums.
+const (
+	// KittyTransferDirect sends base64-encoded chunks inline over the terminal
+	// stream (t=d). It works locally and over SSH.
+	KittyTransferDirect KittyTransfer = iota
+	// KittyTransferFile writes the payload to a temporary file whose name
+	// contains "tty-graphics-protocol" and sends its path (t=t). The terminal
+	// deletes the file after reading it.
+	KittyTransferFile
+	// KittyTransferSharedMemory writes the payload to a POSIX shared memory
+	// object under /dev/shm on Linux and sends its name (t=s). The terminal
+	// unlinks the object after reading it. If /dev/shm runs out of space, it
+	// falls back to [KittyTransferDirect]. Other operating systems return
+	// [ErrKittySharedMemoryNotSupported].
+	KittyTransferSharedMemory
+)
+
+// String satisfies the [fmt.Stringer] interface.
+func (t KittyTransfer) String() string {
+	switch t {
+	case KittyTransferDirect:
+		return "direct"
+	case KittyTransferFile:
+		return "file"
+	case KittyTransferSharedMemory:
+		return "shared-memory"
+	}
+	return "unknown"
 }
 
 // Has returns true when p is in t.Protocols.
@@ -183,7 +222,11 @@ func (t Terminal) Encoder(opts ...EncoderOption) Encoder {
 	}
 	switch t.Protocol {
 	case Kitty:
-		return KittyEncoder{NoNewline: o.noNewline, Zlib: o.zlib, Tmux: t.Tmux, Cell: t.Cell}
+		transfer := t.KittyTransfer
+		if o.hasTransfer {
+			transfer = o.transfer
+		}
+		return KittyEncoder{NoNewline: o.noNewline, Zlib: o.zlib, Transfer: transfer, Tmux: t.Tmux, Cell: t.Cell}
 	case ITerm:
 		return ITermEncoder{NoNewline: o.noNewline, Tmux: t.Tmux}
 	case Sixel:
@@ -199,8 +242,10 @@ type EncoderOption func(*encoderOptions)
 
 // encoderOptions are the options of each encoder.
 type encoderOptions struct {
-	noNewline bool
-	zlib      ZlibMode
+	noNewline   bool
+	zlib        ZlibMode
+	transfer    KittyTransfer
+	hasTransfer bool
 }
 
 // WithNoNewline is an encoder option that writes no newline after the
@@ -216,6 +261,15 @@ func WithNoNewline() EncoderOption {
 func WithZlib(mode ZlibMode) EncoderOption {
 	return func(o *encoderOptions) {
 		o.zlib = mode
+	}
+}
+
+// WithKittyTransfer is an encoder option that sets how Kitty transfers image
+// payloads to the terminal, overriding [Terminal.KittyTransfer].
+func WithKittyTransfer(transfer KittyTransfer) EncoderOption {
+	return func(o *encoderOptions) {
+		o.transfer = transfer
+		o.hasTransfer = true
 	}
 }
 
@@ -255,4 +309,8 @@ const (
 	// ErrFrameSize is the error when a picture of a Kitty stream does not
 	// have the size of the first one.
 	ErrFrameSize Error = "frame size does not match"
+	// ErrKittySharedMemoryNotSupported is the error when
+	// [KittyTransferSharedMemory] is requested on an operating system that
+	// does not support /dev/shm POSIX shared memory transfer.
+	ErrKittySharedMemoryNotSupported Error = "kitty shared memory not supported"
 )

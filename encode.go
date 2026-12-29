@@ -28,7 +28,12 @@ type KittyEncoder struct {
 	// NoNewline writes no newline after the image.
 	NoNewline bool
 	// Zlib is how raw pixels are compressed. The zero value is [ZlibAuto].
+	// [ZlibAuto] skips compression for local file and shared memory transfers.
+	// It applies as usual when shared memory falls back to direct transfer.
 	Zlib ZlibMode
+	// Transfer selects how image payloads are sent to the terminal. The zero
+	// value is [KittyTransferDirect].
+	Transfer KittyTransfer
 	// Tmux wraps each escape sequence in the DCS passthrough of tmux (D20).
 	Tmux bool
 	// Cell is the size of a cell in pixels. In tmux, when it is known, the
@@ -56,9 +61,19 @@ func (r KittyEncoder) encode(w io.Writer, img image.Image, k kittyImage, virtual
 	if err != nil {
 		return err
 	}
-	if format != kittyPNG {
+	if format != kittyPNG && r.Zlib != ZlibAuto {
 		// src holds no png here, so the zlib stream can use it
 		if data, k.z, err = zlibData(src, data, r.Zlib); err != nil {
+			return err
+		}
+	}
+	var cleanup func()
+	k.transfer, data, cleanup, err = writeKittyPayload(r.Transfer, data)
+	if err != nil {
+		return err
+	}
+	if format != kittyPNG && k.transfer == 0 && r.Zlib == ZlibAuto {
+		if data, k.z, err = zlibData(src, data, ZlibAuto); err != nil {
 			return err
 		}
 	}
@@ -85,8 +100,13 @@ func (r KittyEncoder) encode(w io.Writer, img image.Image, k kittyImage, virtual
 	if !r.NoNewline && k.action == 'T' {
 		buf = append(buf, '\n')
 	}
-	_, err = w.Write(buf)
-	return err
+	if _, err = w.Write(buf); err != nil {
+		if cleanup != nil {
+			cleanup()
+		}
+		return err
+	}
+	return nil
 }
 
 // ITermEncoder encodes an image with the inline images protocol of iTerm2.
@@ -202,7 +222,7 @@ func kittyData(buf *bytes.Buffer, img image.Image) (int, []byte, error) {
 
 // kittyStartMax is the length of the longest start of a Kitty image or
 // frame, with each number at its longest, in tmux.
-const kittyStartMax = len(apcTmuxStart+"a=T,f=100,s=,v=,o=z,U=1,q=2,i=,c=,r=,x=,y=,r=,X=1,Y=,z=,m=1;"+apcTmuxEnd) + 12*10
+const kittyStartMax = len(apcTmuxStart+"a=T,f=100,s=,v=,o=z,t=t,U=1,q=2,i=,c=,r=,x=,y=,r=,X=1,Y=,z=,m=1;"+apcTmuxEnd) + 12*10
 
 // kittyChunk is the number of bytes of PNG in each chunk. Its base64
 // encoding is 4096 bytes, which is the largest chunk that the Kitty protocol
@@ -223,6 +243,9 @@ type kittyImage struct {
 	// action is 'T' to send and show an image, or 'f' to add a frame. 0 is
 	// 'T'.
 	action byte
+	// transfer is 't' for a temporary file, 's' for POSIX shared memory, or 0
+	// for direct inline chunks.
+	transfer byte
 	// format is the format of the data, and w and h are the width and the
 	// height of raw pixels.
 	format, w, h int
@@ -293,6 +316,13 @@ func appendKitty(buf []byte, k kittyImage, data []byte) []byte {
 	}
 	if k.action == 'f' {
 		buf = appendKittyFrame(buf, k)
+	}
+	if k.transfer != 0 {
+		buf = append(buf, ",t="...)
+		buf = append(buf, k.transfer, ';')
+		buf = base64.StdEncoding.AppendEncode(buf, data)
+		buf = append(buf, end...)
+		return buf
 	}
 	buf = append(buf, ",m=1;"...)
 	buf = append(buf, end...)
