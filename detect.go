@@ -3,6 +3,7 @@ package rasterm
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"image"
 	"os"
@@ -126,7 +127,9 @@ func Detect(ctx context.Context, opts ...DetectOption) (Terminal, []byte, error)
 	}
 	var pending []byte
 	if canQueryTerm(o.in, o.out, o.getenv) {
-		replies, keys, err := termQuery(ctx, o.in, o.out, termQueries, o.timeout)
+		req, cleanup := buildTermQueries()
+		defer cleanup()
+		replies, keys, err := termQuery(ctx, o.in, o.out, req, o.timeout)
 		pending = keys
 		switch {
 		case err == nil:
@@ -158,15 +161,19 @@ func first(v []Protocol) Protocol {
 	return v[0]
 }
 
-// termQueries are the queries that [Detect] sends, in one write. The answer
-// to DA1 comes last, because a terminal answers each query in order, and
-// every terminal answers DA1. The Kitty spec recommends DA1 after its query
-// for this reason.
-const termQueries = "" +
+// termQueriesPrefix holds the Kitty queries that come before the transfer
+// probes.
+const termQueriesPrefix = "" +
 	// Kitty graphics: a query for a 1 x 1 image, answered by "i=31;OK"
 	"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\" +
 	// Kitty animation, kitty 0.50.0 and later: answered by "i=32,e=a;OK"
-	"\x1b_Ga=q,i=32,e=a\x1b\\" +
+	"\x1b_Ga=q,i=32,e=a\x1b\\"
+
+// termQueriesSuffix holds the terminal queries that come after the Kitty
+// queries. The answer to DA1 comes last, because a terminal answers each
+// query in order, and every terminal answers DA1. The Kitty spec recommends
+// DA1 after its query for this reason.
+const termQueriesSuffix = "" +
 	// XTVERSION: the name and the version of the terminal
 	"\x1b[>0q" +
 	// XTSMGRAPHICS: the number of color registers of Sixel
@@ -175,6 +182,38 @@ const termQueries = "" +
 	"\x1b[16t" +
 	// DA1: the device attributes, where 4 is Sixel
 	"\x1b[c"
+
+// termQueries are the static queries that [Detect] sends, in one write.
+const termQueries = termQueriesPrefix + termQueriesSuffix
+
+// buildTermQueries builds the single query string that [Detect] writes to the
+// terminal, adding 1 x 1 probes for Kitty temporary file transfer (i=33) and
+// Linux /dev/shm transfer (i=34) when their backing files can be created. The
+// returned cleanup removes any probe files that the terminal did not unlink.
+func buildTermQueries() (string, func()) {
+	var b strings.Builder
+	var cleanups []func()
+	b.WriteString(termQueriesPrefix)
+	pixel := []byte{0, 0, 0}
+	if name, clean, err := writeKittyTemp(pixel); err == nil {
+		cleanups = append(cleanups, clean)
+		b.WriteString("\x1b_Gi=33,s=1,v=1,a=q,t=t,f=24;")
+		b.WriteString(base64.StdEncoding.EncodeToString([]byte(name)))
+		b.WriteString("\x1b\\")
+	}
+	if name, clean, err := writeKittyShm(pixel); err == nil {
+		cleanups = append(cleanups, clean)
+		b.WriteString("\x1b_Gi=34,s=1,v=1,a=q,t=s,f=24;")
+		b.WriteString(base64.StdEncoding.EncodeToString([]byte(name)))
+		b.WriteString("\x1b\\")
+	}
+	b.WriteString(termQueriesSuffix)
+	return b.String(), func() {
+		for _, fn := range cleanups {
+			fn()
+		}
+	}
+}
 
 // maxReply is the longest answer that [replyScanner] keeps. A longer string
 // sequence is not an answer, and its bytes are keys.
@@ -299,7 +338,7 @@ func hasCellSize(replies [][]byte) bool {
 // terminal. It does not set the protocol or the source.
 func parseReplies(replies [][]byte) Terminal {
 	var t Terminal
-	var kitty, sixel bool
+	var kitty, kittyFile, kittyShm, sixel bool
 	for _, r := range replies {
 		switch {
 		case bytes.HasPrefix(r, []byte("\x1b_G")):
@@ -312,6 +351,10 @@ func parseReplies(replies [][]byte) Terminal {
 				kitty = true
 			case slices.Contains(k, "i=32") && slices.Contains(k, "e=a"):
 				t.KittyAnimation = true
+			case slices.Contains(k, "i=33"):
+				kittyFile = true
+			case slices.Contains(k, "i=34"):
+				kittyShm = true
 			}
 		case bytes.HasPrefix(r, []byte("\x1bP>|")):
 			// DCS > | name version ST
@@ -334,6 +377,12 @@ func parseReplies(replies [][]byte) Terminal {
 	}
 	if kitty {
 		t.Protocols = append(t.Protocols, Kitty)
+		switch {
+		case kittyShm:
+			t.KittyTransfer = KittyTransferSharedMemory
+		case kittyFile:
+			t.KittyTransfer = KittyTransferFile
+		}
 	}
 	if slices.Contains(nameProtocols(t.Name), ITerm) {
 		t.Protocols = append(t.Protocols, ITerm)
