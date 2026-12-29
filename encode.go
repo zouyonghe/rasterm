@@ -28,9 +28,8 @@ type KittyEncoder struct {
 	// NoNewline writes no newline after the image.
 	NoNewline bool
 	// Zlib is how raw pixels are compressed. The zero value is [ZlibAuto].
-	// When Transfer is [KittyTransferFile] or [KittyTransferSharedMemory],
-	// [ZlibAuto] skips compression because local file and shared memory
-	// writes are faster than zlib compression; [ZlibAlways] still compresses.
+	// [ZlibAuto] skips compression for local file and shared memory transfers.
+	// It applies as usual when shared memory falls back to direct transfer.
 	Zlib ZlibMode
 	// Transfer selects how image payloads are sent to the terminal. The zero
 	// value is [KittyTransferDirect].
@@ -62,21 +61,19 @@ func (r KittyEncoder) encode(w io.Writer, img image.Image, k kittyImage, virtual
 	if err != nil {
 		return err
 	}
-	local := isLocalTransfer(r.Transfer)
-	if format != kittyPNG {
-		mode := r.Zlib
-		if mode == ZlibAuto && local {
-			mode = ZlibNever
-		}
+	if format != kittyPNG && r.Zlib != ZlibAuto {
 		// src holds no png here, so the zlib stream can use it
-		if data, k.z, err = zlibData(src, data, mode); err != nil {
+		if data, k.z, err = zlibData(src, data, r.Zlib); err != nil {
 			return err
 		}
 	}
 	var cleanup func()
-	if local {
-		k.transfer, data, cleanup, err = writeKittyPayload(r.Transfer, data)
-		if err != nil {
+	k.transfer, data, cleanup, err = writeKittyPayload(r.Transfer, data)
+	if err != nil {
+		return err
+	}
+	if format != kittyPNG && k.transfer == 0 && r.Zlib == ZlibAuto {
+		if data, k.z, err = zlibData(src, data, ZlibAuto); err != nil {
 			return err
 		}
 	}

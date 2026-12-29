@@ -201,15 +201,11 @@ func buildTermQueries() (string, func()) {
 		b.WriteString(base64.StdEncoding.EncodeToString([]byte(name)))
 		b.WriteString("\x1b\\")
 	}
-	if code, name, clean, err := writeKittyShm(pixel); err == nil {
-		if code == 's' {
-			cleanups = append(cleanups, clean)
-			b.WriteString("\x1b_Gi=34,s=1,v=1,a=q,t=s,f=24;")
-			b.WriteString(base64.StdEncoding.EncodeToString([]byte(name)))
-			b.WriteString("\x1b\\")
-		} else {
-			clean()
-		}
+	if name, clean, err := writeKittyShm(pixel); err == nil {
+		cleanups = append(cleanups, clean)
+		b.WriteString("\x1b_Gi=34,s=1,v=1,a=q,t=s,f=24;")
+		b.WriteString(base64.StdEncoding.EncodeToString([]byte(name)))
+		b.WriteString("\x1b\\")
 	}
 	b.WriteString(termQueriesSuffix)
 	return b.String(), func() {

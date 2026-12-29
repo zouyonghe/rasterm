@@ -10,15 +10,12 @@ import (
 // "tty-graphics-protocol" so the terminal deletes it after reading.
 const kittyTempPattern = "tty-graphics-protocol-*"
 
-// isLocalTransfer reports whether transfer uses a local file or shared memory
-// medium instead of inline chunks.
-func isLocalTransfer(transfer KittyTransfer) bool {
-	return transfer == KittyTransferFile || transfer == KittyTransferSharedMemory
-}
+const errKittyShmFull Error = "kitty shared memory is full"
 
 // writeKittyPayload writes data to the medium for transfer, and returns the
 // payload bytes to send in the Kitty escape sequence and a cleanup function
 // that removes the backing file or object if writing to the terminal fails.
+// A zero transfer code sends data inline.
 func writeKittyPayload(transfer KittyTransfer, data []byte) (byte, []byte, func(), error) {
 	switch transfer {
 	case KittyTransferFile:
@@ -28,11 +25,14 @@ func writeKittyPayload(transfer KittyTransfer, data []byte) (byte, []byte, func(
 		}
 		return 't', []byte(name), cleanup, nil
 	case KittyTransferSharedMemory:
-		code, name, cleanup, err := writeKittyShm(data)
+		name, cleanup, err := writeKittyShm(data)
+		if err == errKittyShmFull {
+			return 0, data, nil, nil
+		}
 		if err != nil {
 			return 0, nil, nil, err
 		}
-		return code, []byte(name), cleanup, nil
+		return 's', []byte(name), cleanup, nil
 	default:
 		return 0, data, nil, nil
 	}

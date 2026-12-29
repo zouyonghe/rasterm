@@ -188,7 +188,7 @@ const (
 	// KittyTransferSharedMemory writes the payload to a POSIX shared memory
 	// object under /dev/shm on Linux and sends its name (t=s). The terminal
 	// unlinks the object after reading it. If /dev/shm runs out of space, it
-	// falls back to a temporary file (t=t). Other operating systems return
+	// falls back to [KittyTransferDirect]. Other operating systems return
 	// [ErrKittySharedMemoryNotSupported].
 	KittyTransferSharedMemory
 )
